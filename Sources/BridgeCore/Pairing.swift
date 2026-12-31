@@ -120,6 +120,23 @@ struct BrokerEndpoint: Equatable {
         let destination: BrokerIP
         fileprivate let approved: Set<BrokerIP>
 
+        // Give the WebSocket stack a request target without re-resolving DNS.
+        // The root path is internal to the connection, never part of the QR.
+        var webSocketURL: URL? {
+            let bytes = destination.bytes
+            let family = bytes.count == 4 ? AF_INET : AF_INET6
+            var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+            let size = socklen_t(buffer.count)
+            let formatted = bytes.withUnsafeBytes { raw in
+                guard let address = raw.baseAddress else { return false }
+                return inet_ntop(family, address, &buffer, size) != nil
+            }
+            guard formatted else { return nil }
+            let ip = String(cString: buffer)
+            let host = family == AF_INET6 ? "[\(ip)]" : ip
+            return URL(string: "\(endpoint.transport.rawValue)://\(host):\(endpoint.port)/")
+        }
+
         func verify(peer: BrokerIP, port: UInt16) throws {
             guard port == endpoint.port, approved.contains(peer) else { throw BrokerFailure.peerMismatch }
         }

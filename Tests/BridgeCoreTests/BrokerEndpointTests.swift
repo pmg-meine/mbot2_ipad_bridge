@@ -36,6 +36,22 @@ final class BrokerEndpointTests: XCTestCase {
         XCTAssertNil(plain.hostHeader)
     }
 
+    func testWebSocketURLUsesCheckedAddressAndRootPath() throws {
+        let plain = try BrokerEndpoint("ws://192.168.1.101:8766")
+        let direct = try plain.resolve(answers: [])
+        XCTAssertEqual(direct.webSocketURL?.absoluteString, "ws://192.168.1.101:8766/")
+        XCTAssertEqual(plain.address, "ws://192.168.1.101:8766")
+        XCTAssertThrowsError(try BrokerEndpoint("ws://192.168.1.101:8766/"))
+
+        let named = try BrokerEndpoint("wss://room.school.example:8766")
+        let ip = try XCTUnwrap(BrokerIP("fd00::7"))
+        let resolved = try named.resolve(answers: [ip])
+        XCTAssertEqual(resolved.webSocketURL?.absoluteString, "wss://[fd00::7]:8766/")
+        XCTAssertEqual(resolved.endpoint.hostHeader, "room.school.example:8766")
+        XCTAssertEqual(resolved.endpoint.host, "room.school.example")
+        XCTAssertThrowsError(try resolved.verify(peer: ip, port: 8765))
+    }
+
     func testExpiredManualDataAndLiteralResolution() throws {
         let raw = String(decoding: try fixture("examples/pairing-ws"), as: UTF8.self)
         let pairing = try Pairing(raw)

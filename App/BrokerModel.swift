@@ -56,12 +56,7 @@ final class BrokerModel: ObservableObject {
 
     private func connect(_ key: UUID, via resolution: BrokerEndpoint.Resolution) {
         let endpoint = resolution.endpoint
-        let ip = Data(resolution.destination.bytes)
-        let host: NWEndpoint.Host
-        if ip.count == 4, let v4 = IPv4Address(ip, nil) { host = .ipv4(v4) }
-        else if ip.count == 16, let v6 = IPv6Address(ip, nil) { host = .ipv6(v6) }
-        else { return fail(.forbiddenAddress) }
-        guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { return fail(.invalidAddress) }
+        guard let url = resolution.webSocketURL else { return fail(.invalidAddress) }
 
         let parameters: NWParameters
         switch endpoint.transport {
@@ -80,17 +75,28 @@ final class BrokerModel: ObservableObject {
             options.setAdditionalHeaders([(name: "Host", value: authority)])
         }
         parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
-        let connection = NWConnection(host: host, port: port, using: parameters)
+        let connection = NWConnection(to: .url(url), using: parameters)
         socket = connection
         connection.stateUpdateHandler = { [weak self] state in
             Task { @MainActor [weak self] in
                 guard let self, self.session?.generation == key else { return }
                 switch state {
-                case .ready: self.ready(key, via: resolution)
+                case .ready:
+                    #if DEBUG
+                    print("[Broker] WebSocket ready")
+                    #endif
+                    self.ready(key, via: resolution)
                 case .waiting(let error):
+                    #if DEBUG
+                    self.trace("waiting", error)
+                    #endif
                     self.diagnostics.record(self.cause(error))
                     self.status = "Warte auf Verbindung …"
-                case .failed(let error): self.lost(key, cause: self.cause(error))
+                case .failed(let error):
+                    #if DEBUG
+                    self.trace("failed", error)
+                    #endif
+                    self.lost(key, cause: self.cause(error))
                 case .cancelled: self.lost(key)
                 default: break
                 }
@@ -98,6 +104,18 @@ final class BrokerModel: ObservableObject {
         }
         connection.start(queue: .main)
     }
+
+    #if DEBUG
+    // Keep pairing credentials, addresses and message bodies out of the console.
+    private func trace(_ state: String, _ error: NWError) {
+        switch error {
+        case .posix(let code): print("[Broker] \(state) POSIX \(code.rawValue)")
+        case .dns(let code): print("[Broker] \(state) DNS \(code)")
+        case .tls(let code): print("[Broker] \(state) TLS \(code)")
+        @unknown default: print("[Broker] \(state) unknown network error")
+        }
+    }
+    #endif
 
     private func cause(_ error: NWError) -> BrokerFailure {
         if socket?.currentPath?.unsatisfiedReason == .localNetworkDenied { return .localNetwork }
