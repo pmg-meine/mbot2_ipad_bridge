@@ -164,7 +164,7 @@ if (location.hash === '#/werkzeuge/mbot2-simulator') {
     enabled = true
     observer.observe(document.body, {subtree:true, childList:true})
     document.body.append(host)
-    request('bridge.hello', {versions:['0.1.0'], component:{name:'Toolbox', version:'84', platform:'web'},
+    request('bridge.hello', {versions:['0.2.0'], component:{name:'Toolbox', version:'84', platform:'web'},
         limits:{maxMessageBytes:1048576}}).then(() => request('bridge.getStatus')).then(s => {
         status(s.availability === 'available' ? 'Bereit' : 'Bluetooth prüfen')
     }).catch(report)

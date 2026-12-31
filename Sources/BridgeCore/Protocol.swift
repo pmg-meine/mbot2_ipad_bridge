@@ -25,7 +25,7 @@ struct RPCError: Error {
 }
 
 enum RPC {
-    static let version = "0.1.0"
+    static let version = "0.2.0"
     static let bootstrap = 4096
     static let maximum = 1_048_576
     // Each console chunk contains at most 4,096 decoded bytes. Even when

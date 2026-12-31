@@ -14,7 +14,7 @@ func scenario(_ name: String) throws -> [Object] {
 
 final class ProtocolTests: XCTestCase {
     func testSharedMessagesRoundTrip() throws {
-        for name in ["local", "pairing", "resume", "monitor", "discovery", "upload-confirmed", "upload-unverified",
+        for name in ["local", "pairing", "resume", "resume-ws", "monitor", "discovery", "upload-confirmed", "upload-unverified",
                      "upload-cancelled", "upload-interrupted", "upload-rejected", "incompatible", "termination"] {
             for step in try scenario(name) {
                 guard let message = step["message"] as? Object else { continue }
@@ -38,8 +38,8 @@ final class ProtocolTests: XCTestCase {
     func testPairingSchemaAndAddresses() throws {
         let data = try fixture("examples/pairing")
         let pairing = try Pairing(String(decoding: data, as: UTF8.self))
-        XCTAssertEqual(pairing.host, "room1.school.example")
-        XCTAssertEqual(pairing.port, 8766)
+        XCTAssertEqual(pairing.endpoint.host, "room1.school.example")
+        XCTAssertEqual(pairing.endpoint.port, 8766)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Object)
         let invalid = try XCTUnwrap(JSONSerialization.jsonObject(with: fixture("examples/invalid/pairing")) as? [String: Object])
         for (name, value) in invalid { XCTAssertThrowsError(try Pairing(RPC.encode(value)), name) }
@@ -107,11 +107,21 @@ final class ProtocolTests: XCTestCase {
 
     @MainActor
     func testJoinResumeAndPeerLossUsingSharedTrace() async throws {
-        let steps = try scenario("resume")
+        try replayResume("resume", transport: .wss)
+        try replayResume("resume-ws", transport: .ws)
+    }
+
+    @MainActor
+    private func replayResume(_ name: String, transport: BrokerEndpoint.Transport) throws {
+        let steps = try scenario(name)
         let hellos = steps.compactMap { $0["message"] as? Object }.filter { $0["method"] as? String == "bridge.hello" }
         let calls = steps.filter { $0["to"] as? String == "broker" && $0["from"] as? String == "bridge" }
         let bindings = steps.filter { $0["from"] as? String == "broker" && $0["to"] as? String == "bridge" }
-        let pairing = try Pairing(String(decoding: fixture("examples/pairing"), as: UTF8.self))
+        let issued = steps.compactMap { ($0["message"] as? Object)?["result"] as? Object }
+            .compactMap { $0["pairing"] as? Object }
+        let pairing = try Pairing(RPC.encode(XCTUnwrap(issued.last)))
+        XCTAssertEqual(pairing.endpoint.transport, transport)
+        let ip = try XCTUnwrap(BrokerIP("192.168.1.23"))
         let robot = RobotController(physical: { SimulatedTransport() })
         let dispatcher = Dispatcher(robot: robot)
         let session = BrokerSession(pairing, dispatcher: dispatcher)
@@ -119,11 +129,28 @@ final class ProtocolTests: XCTestCase {
         let initial = session.generation
         for index in 0...1 {
             let key = session.generation
-            try session.connected(key, now: 10) { output.append($0) }
+            let before = output.count
+            let wrongPeer = try XCTUnwrap(BrokerIP("192.168.1.24"))
+            let resolution = try session.endpoint.resolve(answers: [ip])
+            XCTAssertEqual(session.endpoint.address, calls[index]["endpoint"] as? String)
+            XCTAssertThrowsError(try session.connected(key, via: resolution, peer: wrongPeer, port: 8766, now: 10) {
+                output.append($0)
+            })
+            // Neither join nor resume may leak a credential to a replacement
+            // host or port, even when both names resolve to the same IP.
+            for address in ["ws://room1.school.example:8766", "wss://192.168.1.23:8766",
+                            "ws://192.168.1.23:8767", "wss://another.local:8766"] {
+                let other = try BrokerEndpoint(address).resolve(answers: [ip])
+                XCTAssertThrowsError(try session.connected(key, via: other, peer: ip, port: other.endpoint.port, now: 10) {
+                    output.append($0)
+                })
+            }
+            XCTAssertEqual(output.count, before)
+            try session.connected(key, via: resolution, peer: ip, port: 8766, now: 10) { output.append($0) }
             let request = try RPC.decode(XCTUnwrap(output.last))
             let expected = try XCTUnwrap(calls[index]["message"] as? Object)
             XCTAssertEqual(request["method"] as? String, expected["method"] as? String)
-            if index == 1 { XCTAssertEqual(request["params"] as? NSDictionary, expected["params"] as? NSDictionary) }
+            XCTAssertEqual(request["params"] as? NSDictionary, expected["params"] as? NSDictionary)
             var reply = try XCTUnwrap(bindings[index]["message"] as? Object)
             reply["id"] = request["id"]
             try session.receive(RPC.encode(reply), from: key, now: 11)

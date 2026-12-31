@@ -37,6 +37,7 @@ async function run(browser) {
         method:'robot.connected', params:{robotId:'robot', connectionId:'link'}
     })), nonce)
     await connect('obsolete-page')
+    assert.deepEqual(await page.evaluate(() => calls[0].params.versions), ['0.2.0'])
     assert.deepEqual(await page.evaluate(() => calls.map(c => c.method)), ['bridge.hello', 'bridge.getStatus'])
     await connect('page-1')
     await page.getByText('An Roboter senden').click()

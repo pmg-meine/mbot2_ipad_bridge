@@ -1,6 +1,23 @@
 import AVFoundation
 import SwiftUI
 
+struct BrokerIdentity: View {
+    let endpoint: BrokerEndpoint
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: endpoint.address).font(.body.monospaced())
+            if endpoint.transport == .ws {
+                Label(endpoint.transport.label, systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline).foregroundStyle(.red)
+            } else {
+                Label(endpoint.transport.label, systemImage: "lock.fill")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 @MainActor
 struct PairingView: View {
     @ObservedObject var model: BridgeModel
@@ -18,17 +35,24 @@ struct PairingView: View {
         VStack(alignment: .leading, spacing: 15) {
             if let pairing {
                 Text("Diesem Broker vertrauen?").font(.headline)
-                Text(verbatim: pairing.endpoint.absoluteString).font(.title3.monospaced())
+                BrokerIdentity(endpoint: pairing.endpoint)
+                if pairing.endpoint.transport == .ws {
+                    Text("Nur in einem vertrauenswürdigen Netz verbinden. Andere können Schlüssel, Programme, Ausgaben und Roboterbefehle mitlesen oder verändern.")
+                }
+                Text("Die Freigabe gilt auch für die Wiederverbindung mit dieser Adresse während der Sitzung.")
                 Text("Vergleiche die Adresse mit dem Computer. Der Broker kann Programme und Konsolentext lesen. Der Code war bei der Ausgabe \(pairing.validity) Sekunden gültig.")
                 HStack {
-                    Button("Verbinden") {
+                    Button(pairing.endpoint.transport == .ws ? "Netz vertrauen und verbinden" : "Verbinden") {
                         broker.join(pairing, dispatcher: model.dispatcher)
                         clear()
                     }.buttonStyle(.borderedProminent)
                     Button("Abbrechen") { clear() }
                 }
             } else {
-                Button("QR-Code scannen") {
+                if let failure = broker.diagnostics.failure, error == nil {
+                    Label(failure.message, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                }
+                Button(broker.diagnostics.failure == nil && error == nil ? "QR-Code scannen" : "Neuen QR-Code scannen") {
                     Task {
                         if await AVCaptureDevice.requestAccess(for: .video) { camera = true }
                         else { error = "Kamera in den iPad-Einstellungen erlauben oder Daten manuell eingeben." }
@@ -36,13 +60,12 @@ struct PairingView: View {
                 }.buttonStyle(.borderedProminent)
                 DisclosureGroup("Manuell verbinden") {
                     VStack(spacing: 10) {
-                        TextField("Broker-Adresse (wss://Host:Port)", text: $endpoint)
+                        TextField("Broker-Adresse (ws:// oder wss:// mit Port)", text: $endpoint).keyboardType(.URL)
                         TextField("Sitzungskennung", text: $sessionID)
                         SecureField("Kopplungsschlüssel", text: $token)
                         TextField("Gültigkeit in Sekunden", text: $seconds).keyboardType(.numberPad)
                         Button("Daten prüfen") {
-                            validate(try? RPC.encode(["version": 1, "type": "mbot2-pairing", "endpoint": endpoint,
-                                                      "sessionId": sessionID, "pairingToken": token, "expiresIn": Int(seconds) ?? 0]))
+                            validate { try Pairing(endpoint: endpoint, sessionID: sessionID, token: token, seconds: seconds) }
                         }
                     }
                     .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
@@ -55,7 +78,7 @@ struct PairingView: View {
             NavigationStack {
                 CameraScanner { value in
                     camera = false
-                    if let value { validate(value) }
+                    if let value { validate { try Pairing(value) } }
                     else { error = "Kamera nicht verfügbar. Daten manuell eingeben." }
                 }
                 .navigationTitle("QR-Code am Computer scannen")
@@ -74,12 +97,16 @@ struct PairingView: View {
         endpoint = ""
     }
 
-    private func validate(_ text: String?) {
-        clear()
-        guard let text, let result = try? Pairing(text) else {
-            error = "Kopplungsdaten ungültig. Neuen Code am Computer anzeigen."
+    private func validate(_ parse: () throws -> Pairing) {
+        let result: Pairing
+        do {
+            result = try parse()
+        } catch {
+            clear()
+            self.error = (error as? BrokerFailure ?? .invalidPairing).message
             return
         }
+        clear()
         error = nil
         pairing = result
         let ttl = result.validity

@@ -18,7 +18,7 @@ Bluetooth access is requested when a hardware channel opens or a diagnostic scan
 
 ## Protocol and ownership
 
-The pinned [0.1.0 bundle](Vendor/mbot2_protocol/README.md) comes from [pmg-meine/mbot2_protocol at b31f947](https://github.com/pmg-meine/mbot2_protocol/tree/b31f9470849d6ba2419c0f74a2c3c1d1d389ff62). Update [REVISION](Vendor/mbot2_protocol/REVISION), spec, schemas and examples together. The Swift decoder checks the implemented shapes directly. Tests consume the examples and transition table offline.
+The pinned [0.2.0 bundle](Vendor/mbot2_protocol/README.md) comes from [pmg-meine/mbot2_protocol PR #4 at 8738cdb](https://github.com/pmg-meine/mbot2_protocol/tree/8738cdb45cce14477510eadcfdbdf77a1c240720). Update [REVISION](Vendor/mbot2_protocol/REVISION), spec, schemas and examples together. The Swift decoder checks the implemented shapes directly. Tests consume the examples and transition table offline. The embedded client, bridge hello and broker session calls use 0.2.0. A 0.1.0-only peer needs an upgrade even over WSS. The QR payload remains version 1.
 
 - `Protocol.swift` implements the wire profile and version selection. One JSON-RPC 2.0 object travels per WebSocket text message or local adapter message. Use a fresh request ID for each call. Bootstrap and session messages are limited to 4,096 bytes. Application traffic uses the smallest negotiated limit, up to 1 MiB.
 - `Dispatcher` serializes calls on the main actor. It binds a single channel, restricts calls until hello and handles bridge status, scan, explicit connect, disconnect, upload, cancellation, status and console subscriptions. The adapters bound their output queues and close a stalled channel. The dispatcher accepts up to 100 requests per second and retains up to 65,536 request IDs and 64 uploads per logical channel. New work beyond the limits receives -32017.
@@ -33,7 +33,14 @@ The adapter negotiates on installation. From the trusted page, `await window.mbo
 
 ### Remote adapter
 
-A compatible computer client and [broker](https://github.com/pmg-meine/mbot2_broker) are external prerequisites. The computer creates the session. Use the broker's separate iPad-reachable WSS endpoint and [pairing v1](Vendor/mbot2_protocol/spec/pairing.md). The iPad checks address syntax, literal and resolved addresses, the connected peer and user approval. Network.framework uses TLS and WebSocket framing. There is no custom certificate bypass. The QR validity is relative to issue time. The iPad discards an unused scan after at most that interval. Only the broker knows its actual expiry and whether it was already spent.
+A compatible computer client and [broker](https://github.com/pmg-meine/mbot2_broker) are external prerequisites. The computer creates the session and displays the broker's [pairing v1](Vendor/mbot2_protocol/spec/pairing.md) object. The browser's loopback listener and the advertised LAN listener are independent. Never put the loopback address in the QR code. The QR validity is relative to issue time. The iPad discards an unused scan after at most that interval. Only the broker knows its actual expiry and whether it was already spent.
+
+The scheme in the QR code or manual form determines the WebSocket transport for the entire session.
+
+- Use `wss://` on shared or untrusted networks. Network.framework verifies the TLS certificate against the advertised host or IP. Failure never selects WS.
+- Use `ws://` only with explicit approval on a trusted LAN. Traffic is **unencrypted**. An observer can read or alter keys, source, console output and robot commands. The iPad labels this link **Unverschlüsselt** before approval and throughout the session. WS is limited to 10/8, 172.16/12, 192.168/16 and IPv6 fc00::/7. No certificate is required.
+
+Approval covers one exact scheme, host and port for this session, including automatic recovery. Each attempt checks all DNS answers, normalizes IPv4-mapped addresses and dials a checked numeric address. The original authority is used for the WebSocket handshake. A disallowed answer, unverified peer, address outside the checked set or mismatched port blocks credential transmission. A new endpoint needs a new pairing. The UI retains the connection failure across cleanup and offers a fresh scan. Only fixed diagnostic text is shown.
 
 `BrokerSession` correlates join, resume, status and leave responses. Credentials are memory-only. WebSocket pings detect loss. Reconnection attempts wait 1, 2, 4 and 8 seconds within the grace and lifetime deadlines. An unanswered binding may have consumed the token and requires fresh pairing. During grace stop scans, cancel cancellable uploads, drop subscriptions and invalidate the old channel. Retain the robot reservation and upload snapshots. On recovery repeat hello, reconcile with status queries and subscribe again. Never replay a command. Explicit leave, expiration, backgrounding and mode changes release local control.
 
@@ -48,6 +55,14 @@ The final file block is the irreversible boundary. Before sending it, cancellati
 ## Validation before classroom use
 
 Run `swift test` and the Xcode commands in [README](README.md). For an optional browser check, make Playwright and its WebKit browser available to Node and run `node Tests/WebKit/toolbox.cjs`. This uses a mock WebKit message handler and the PR 84 export shape. It does not exercise iPad WebKit delegates.
+
+### Physical iPad and PC without broker certificates
+
+1. Put a PC and a physical iPad on the same trusted private LAN with peer traffic enabled. Leave broker certificates uninstalled. Determine the PC's **actual LAN IP** and allow inbound TCP port **8766** for the broker on that LAN.
+2. Enable the broker's plaintext LAN listener on port 8766. Advertise `ws://192.168.1.23:8766` **only if** that is the PC's address. Otherwise substitute its real private IP. Use the PC's separate browser listener, for example `ws://127.0.0.1:8765`, to create a fresh session and display the generated QR code.
+3. On the iPad select **Mit Computer verbinden**, scan the PC screen and compare the entire address. Verify **Unverschlüsselt** before choosing **Netz vertrauen und verbinden**. Grant local network permission. Confirm the warning remains visible when connected and verify session join, hello and status on the PC. Repeat with fresh manual pairing data.
+4. Briefly disconnect Wi-Fi within the broker grace period. Restore the same trusted LAN. Check that the iPad resumes against the identical WS endpoint and repeats hello. Verify a robot scan and native upload rejection from the PC. End the session.
+5. Test a closed port, a blocked LAN permission and an expired QR code separately. Check the German cause remains visible after timeout or cleanup and that a fresh scan is possible. Test WSS with an untrusted certificate and confirm **no** WS request follows. With a trusted certificate check WSS success, the original Host header and reconnect, including a DNS name with multiple answers.
 
 Repeat the [A/B hardware pass](README.md#real-hardware-checklist), then record iPadOS, Xcode, firmware, deployment revision, broker revision and results for each item below. Keep credentials, source and console contents out of logs.
 

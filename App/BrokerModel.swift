@@ -1,15 +1,15 @@
 import Foundation
 import Combine
 import Network
+import Security
 
 @MainActor
 final class BrokerModel: ObservableObject {
     @Published private(set) var status = "Nicht verbunden"
-    @Published private(set) var endpoint: String?
+    @Published private(set) var endpoint: BrokerEndpoint?
+    @Published private(set) var diagnostics = BrokerDiagnostics()
     @Published private(set) var joined = false
     private var session: BrokerSession?
-    private var host = ""
-    private var port: UInt16 = 0
     private var socket: NWConnection?
     private var timer: Task<Void, Never>?
     private var attempts = 0
@@ -23,9 +23,8 @@ final class BrokerModel: ObservableObject {
     func join(_ pairing: Pairing, dispatcher: Dispatcher) {
         guard session == nil else { return }
         session = BrokerSession(pairing, dispatcher: dispatcher)
-        endpoint = pairing.endpoint.absoluteString
-        host = pairing.host
-        port = pairing.port
+        endpoint = pairing.endpoint
+        diagnostics.reset()
         attempts = 0
         start()
         timer = Task { [weak self] in
@@ -37,33 +36,62 @@ final class BrokerModel: ObservableObject {
     }
 
     private func start() {
-        guard let session, let port = NWEndpoint.Port(rawValue: port) else { return }
+        guard let session else { return }
         let key = session.generation
+        let endpoint = session.endpoint
         retryAt = nil
         status = attempts == 0 ? "Broker wird verbunden …" : "Erneuter Verbindungsversuch \(attempts) …"
         connectUntil = now + 10
-        Task { [weak self, host] in
-            let allowed = await Task.detached { Pairing.resolvesSafely(host) }.value
+        Task { [weak self] in
+            let result = await Task.detached { Result { try endpoint.resolve() } }.value
             guard let self, self.session?.generation == key else { return }
-            guard allowed else { return self.lost(key) }
-            self.connect(key, port: port)
+            switch result {
+            case .success(let resolution):
+                self.connect(key, via: resolution)
+            case .failure(let error):
+                self.lost(key, cause: error as? BrokerFailure ?? .dns)
+            }
         }
     }
 
-    private func connect(_ key: UUID, port: NWEndpoint.Port) {
-        let parameters = NWParameters.tls
+    private func connect(_ key: UUID, via resolution: BrokerEndpoint.Resolution) {
+        let endpoint = resolution.endpoint
+        let ip = Data(resolution.destination.bytes)
+        let host: NWEndpoint.Host
+        if ip.count == 4, let v4 = IPv4Address(ip, nil) { host = .ipv4(v4) }
+        else if ip.count == 16, let v6 = IPv6Address(ip, nil) { host = .ipv6(v6) }
+        else { return fail(.forbiddenAddress) }
+        guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { return fail(.invalidAddress) }
+
+        let parameters: NWParameters
+        switch endpoint.transport {
+        case .ws:
+            parameters = .tcp
+        case .wss:
+            let tls = NWProtocolTLS.Options()
+            // Verify against the original name even though we dial a checked IP.
+            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, endpoint.host)
+            parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        }
         let options = NWProtocolWebSocket.Options()
         options.autoReplyPing = true
         options.maximumMessageSize = RPC.maximum
+        if let authority = endpoint.hostHeader {
+            options.setAdditionalHeaders([(name: "Host", value: authority)])
+        }
         parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: parameters)
+        let connection = NWConnection(host: host, port: port, using: parameters)
         socket = connection
         connection.stateUpdateHandler = { [weak self] state in
             Task { @MainActor [weak self] in
                 guard let self, self.session?.generation == key else { return }
                 switch state {
-                case .ready: self.ready(key)
-                case .failed, .cancelled: self.lost(key)
+                case .ready: self.ready(key, via: resolution)
+                case .waiting(let error):
+                    self.diagnostics.record(self.cause(error))
+                    self.status = "Warte auf Verbindung …"
+                case .failed(let error): self.lost(key, cause: self.cause(error))
+                case .cancelled: self.lost(key)
                 default: break
                 }
             }
@@ -71,33 +99,46 @@ final class BrokerModel: ObservableObject {
         connection.start(queue: .main)
     }
 
-    private func ready(_ key: UUID) {
-        // Use the advertised host for system TLS verification. Validate the
-        // actual path after resolution, before sending any session material.
-        guard let socket, let session, case let .hostPort(address, remotePort)? = socket.currentPath?.remoteEndpoint,
-              remotePort.rawValue == port else { return finish("Broker-Adresse nicht überprüfbar.") }
+    private func cause(_ error: NWError) -> BrokerFailure {
+        if socket?.currentPath?.unsatisfiedReason == .localNetworkDenied { return .localNetwork }
+        switch error {
+        case .dns: return .dns
+        case .tls: return .tls
+        case .posix(let code): return .posix(code, opening: connectUntil.isFinite)
+        @unknown default: return .interrupted
+        }
+    }
+
+    private func ready(_ key: UUID, via resolution: BrokerEndpoint.Resolution) {
+        guard let socket, let session, case let .hostPort(address, remotePort)? = socket.currentPath?.remoteEndpoint
+        else { return fail(.peerMismatch) }
         let bytes: Data
         switch address {
         case .ipv4(let ip): bytes = ip.rawValue
-        case .ipv6(let ip): bytes = ip.rawValue
-        default: return finish("Broker-Adresse nicht überprüfbar.")
+        case .ipv6(let ip) where ip.interface == nil: bytes = ip.rawValue
+        default: return fail(.peerMismatch)
         }
-        guard Pairing.allowedAddress(Array(bytes)) else { return finish("Broker-Adresse nicht erlaubt.") }
-        connectUntil = .infinity
-        pingAt = now + 8
-        awaitingPong = false
+        guard let peer = BrokerIP(bytes: Array(bytes)) else { return fail(.peerMismatch) }
         do {
-            try session.connected(key, now: now) { [weak self] text in self?.send(text, key: key) }
+            try session.connected(key, via: resolution, peer: peer, port: remotePort.rawValue, now: now) { [weak self] text in
+                self?.send(text, key: key)
+            }
+            diagnostics.reset()
+            connectUntil = .infinity
+            pingAt = now + 8
+            awaitingPong = false
             status = "Broker verbunden · Sitzung wird geprüft …"
             read(key)
-        } catch { finish("Sitzung abgelaufen. Neuen QR-Code anfordern.") }
+        } catch let failure as BrokerFailure { fail(failure) }
+        catch { fail(.expired) }
     }
 
     private func read(_ key: UUID) {
         socket?.receiveMessage { [weak self] data, context, complete, error in
             Task { @MainActor [weak self] in
                 guard let self, let session = self.session, key == session.generation else { return }
-                guard error == nil, complete,
+                if let error { return self.lost(key, cause: self.cause(error)) }
+                guard complete,
                       let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
                         as? NWProtocolWebSocket.Metadata else { return self.lost(key) }
                 if metadata.opcode == .pong { self.awaitingPong = false; return self.read(key) }
@@ -109,12 +150,8 @@ final class BrokerModel: ObservableObject {
                     self.refresh()
                     if self.session != nil { self.read(key) }
                 } catch let failure as RPCError {
-                    switch failure.code {
-                    case -32012, -32013, -32014: self.finish("Code ungültig oder abgelaufen. Neuen QR-Code anfordern.")
-                    case -32001: self.finish("Protokollversion des Brokers passt nicht.")
-                    default: self.finish("Broker hat die Anfrage abgelehnt. Sitzung prüfen.")
-                    }
-                } catch { self.finish("Antwort des Brokers ungültig.") }
+                    self.fail(.broker(failure.code))
+                } catch { self.fail(.invalidReply) }
             }
         }
     }
@@ -131,7 +168,7 @@ final class BrokerModel: ObservableObject {
             metadata.setPongHandler(.main) { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, self.session?.generation == key else { return }
-                    if error == nil { self.awaitingPong = false } else { self.lost(key) }
+                    if let error { self.lost(key, cause: self.cause(error)) } else { self.awaitingPong = false }
                 }
             }
         }
@@ -141,34 +178,35 @@ final class BrokerModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.session?.generation == key else { return }
                 self.queued -= 1
-                if error != nil { self.lost(key) }
+                if let error { self.lost(key, cause: self.cause(error)) }
             }
         })
     }
 
     private func tick() {
         guard let session else { return }
-        if session.expired(now) { return finish("Zeitlimit erreicht. Bitte neu koppeln.") }
+        if session.expired(now) { return fail(.timeout) }
         if let retryAt {
             if now >= retryAt { start() }
         } else if now >= connectUntil {
-            lost(session.generation)
+            lost(session.generation, cause: .timeout)
         } else if connectUntil == .infinity && now >= pingAt {
-            if awaitingPong { return lost(session.generation) }
+            if awaitingPong { return lost(session.generation, cause: .timeout) }
             awaitingPong = true
             pingAt = now + 8
             send(nil, key: session.generation)
         }
     }
 
-    private func lost(_ key: UUID) {
+    private func lost(_ key: UUID, cause: BrokerFailure = .interrupted) {
         guard let session, session.generation == key else { return }
+        diagnostics.record(cause)
         session.lost(key, now: now)
         socket?.cancel()
         socket = nil
         queued = 0
         guard session.phase == .recovering, attempts < 4 else {
-            return finish("Verbindung beendet. WLAN, Zertifikat und Code prüfen.")
+            return finish("Verbindung beendet")
         }
         retryAt = now + Double(1 << attempts)
         attempts += 1
@@ -197,6 +235,11 @@ final class BrokerModel: ObservableObject {
         joined = false
         session.leave(now: now)
         refresh()
+    }
+
+    private func fail(_ cause: BrokerFailure) {
+        diagnostics.record(cause)
+        finish("Verbindung beendet")
     }
 
     private func finish(_ message: String) {

@@ -18,7 +18,9 @@ Du brauchst eine Webanwendung mit Kopplungsfunktion und einen eingerichteten Bro
 
 1. Beginne die Kopplung **am Computer** und lasse dort den QR-Code anzeigen.
 2. Tippe auf dem iPad auf **Mit Computer verbinden → QR-Code scannen**. Erlaube die Kamera und halte sie vor den Code. Alternativ überträgst du unter **Manuell verbinden** die vollständige Broker-Adresse, Sitzungskennung, den einmaligen Schlüssel und die Gültigkeitsdauer vom Computer.
-3. Vergleiche die angezeigte Adresse genau mit der Adresse am Computer. Verbinde dich nur mit einem bekannten Broker. Der Broker kann Quelltext und Ausgabe lesen. Erlaube bei Bedarf den Zugriff auf das lokale Netzwerk.
+3. Vergleiche die vollständige Adresse einschließlich `ws://` oder `wss://` und der Portnummer mit der Anzeige am Computer. Der Broker kann Quelltext und Ausgabe lesen. Erlaube bei Bedarf den Zugriff auf das lokale Netzwerk.
+   - Bei **Unverschlüsselt** (`ws://`) brauchst du kein Zertifikat. Andere können Schlüssel, Programme, Ausgaben und Roboterbefehle mitlesen oder verändern. Tippe nur in einem vertrauenswürdigen Netz auf **Netz vertrauen und verbinden**. Die Warnung bleibt während der Sitzung sichtbar.
+   - In gemeinsam genutzten oder unbekannten Netzen verwende **Verschlüsselt mit TLS** (`wss://`). Bei einem Zertifikatsfehler bitte die Lehrkraft um Hilfe. Ändere die Adresse nicht eigenständig.
 4. Lass die App im Vordergrund. Wähle bei Bedarf **Bildschirm während der Sitzung eingeschaltet lassen**. Suche und wähle den Roboter am Computer. Bestätige jeden Upload direkt am iPad.
 5. Wähle zum Schluss **Broker-Sitzung beenden**. Beim Wechsel der Betriebsart oder im Hintergrund trennt die App die Verbindung. Die normale Bildschirmsperre wird wieder aktiviert.
 
@@ -37,7 +39,10 @@ Du brauchst eine Webanwendung mit Kopplungsfunktion und einen eingerichteten Bro
 | „An Roboter senden“ fehlt | MicroPython öffnen, dann „Datei“. Die Toolbox muss den geprüften Export von main.py anbieten. |
 | Kein Roboter sichtbar | Batterie einschalten. Bluetooth und die Berechtigung unter Einstellungen → Datenschutz & Sicherheit prüfen. Andere Bluetooth-Programme wie mBlock schließen. In „Diagnose“ die Simulation ausschalten. |
 | Kamera gesperrt | Kamerazugriff in den Einstellungen erlauben oder die vier Angaben manuell eingeben. |
-| Kopplung scheitert | Neuen Code am Computer erzeugen. WLAN, lokales Netzwerk und das Zertifikat mit der Lehrkraft prüfen. Schlüssel und QR-Code nicht weitergeben. |
+| Adresse nicht auflösbar oder Computer nicht erreichbar | WLAN und Rechnernamen prüfen. Der Computer muss seine erreichbare Netzwerkadresse anzeigen. Bei `ws://` kann die Lehrkraft die private IP-Adresse des Computers verwenden. |
+| Netzwerkzugriff blockiert | In Einstellungen → Datenschutz & Sicherheit → Lokales Netzwerk die App zulassen. Dann neu scannen. |
+| Verbindung abgelehnt, Zeitlimit oder WebSocket-Fehler | Broker am Computer starten lassen. Port (oft 8766), Firewall und Verbindungsart mit der Lehrkraft prüfen. |
+| Kopplung ungültig oder abgelaufen | Am Computer einen neuen Code erzeugen und **Neuen QR-Code scannen** wählen. Schlüssel und QR-Code nicht weitergeben. |
 | Verbindung unterbrochen | Im Vordergrund bleiben und die Wiederverbindung abwarten. Bei abgelaufener Sitzung neu koppeln. Status und Roboter prüfen. Die App wiederholt keinen Upload automatisch. |
 | Konsole leer | Kurze Ausgaben können beim Neustart verloren gehen. Unter „Diagnose“ mit „Nur Monitor“ ein laufendes Programm beobachten. |
 | Upload zu groß | Der Quelltext darf höchstens 65.536 UTF-8-Bytes umfassen. Das Nachrichtenlimit der Verbindung kann kleiner sein. |

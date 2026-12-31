@@ -30,7 +30,11 @@ struct HomeView: View {
             switch mode {
             case .diagnostics: BridgeView(model: model)
             case .local: toolbox
-            case .remote: remote
+            case .remote:
+                if let endpoint = broker.endpoint {
+                    BrokerIdentity(endpoint: endpoint).padding(.horizontal)
+                }
+                remote
             }
         }
         .sheet(item: Binding(get: { model.confirmation }, set: { _ in })) { request in
@@ -68,8 +72,10 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Mit Computer verbinden").font(.title.bold())
                 Label(broker.status, systemImage: "network")
-                if let address = broker.endpoint {
-                    Text(verbatim: address)
+                if broker.endpoint != nil {
+                    if let failure = broker.diagnostics.failure {
+                        Label(failure.message, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                    }
                     if let client = model.dispatcher.client { Text("Computer · \(client)") }
                     Toggle("Bildschirm während der Sitzung eingeschaltet lassen", isOn: $awake)
                     Button("Broker-Sitzung beenden", role: .destructive) { broker.leave() }
@@ -133,7 +139,12 @@ private struct ConfirmationView: View {
                     if request.simulated { Text("Simulation ohne echten Roboter") }
                     else { Text("Das vorhandene Programm kann ersetzt werden. Stelle sicher, dass der Roboter gefahrlos starten kann.").foregroundStyle(.red) }
                 }
-                Section("Anfrage von") { Text(verbatim: request.origin) }
+                Section("Anfrage von") {
+                    Text(verbatim: request.origin)
+                    if request.origin.hasPrefix("ws://") {
+                        Label("Unverschlüsselt", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    }
+                }
                 Section("Programm") {
                     Text(verbatim: request.name)
                     Text("\(request.source.utf8.count) Byte")

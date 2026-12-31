@@ -11,7 +11,7 @@ final class BrokerSession {
     private(set) var phase: Phase = .connecting
     private(set) var generation = UUID()
     private let dispatcher: Dispatcher
-    private let origin: String
+    let endpoint: BrokerEndpoint
     private let sessionID: String
     private var pairingToken: String?
     private var resumeToken: String?
@@ -27,13 +27,17 @@ final class BrokerSession {
     init(_ pairing: Pairing, dispatcher: Dispatcher) {
         self.dispatcher = dispatcher
         sessionID = pairing.sessionID
-        origin = pairing.endpoint.absoluteString
+        endpoint = pairing.endpoint
         pairingToken = pairing.token
     }
 
-    func connected(_ key: UUID, now: TimeInterval, send: @escaping (String) -> Void) throws {
+    func connected(_ key: UUID, via resolution: BrokerEndpoint.Resolution, peer: BrokerIP, port: UInt16,
+                   now: TimeInterval, send: @escaping (String) -> Void) throws {
         guard key == generation, [.connecting, .recovering].contains(phase) else { return }
         guard !expired(now) else { throw RPCError(-32013) }
+        // Check before consuming either credential, including after a reconnect.
+        guard resolution.endpoint == endpoint else { throw BrokerFailure.peerMismatch }
+        try resolution.verify(peer: peer, port: port)
         sender = send
         phase = .binding
         if let pairingToken {
@@ -151,7 +155,7 @@ final class BrokerSession {
     private func presence(_ online: Bool, _ now: TimeInterval) throws {
         if online {
             if phase == .online { return }
-            guard let sender, let id = dispatcher.open(origin: origin, remoteLimit: maximum, resuming: channel, send: sender)
+            guard let sender, let id = dispatcher.open(origin: endpoint.address, remoteLimit: maximum, resuming: channel, send: sender)
             else { throw RPCError(-32018) }
             channel = id
             phase = .online
