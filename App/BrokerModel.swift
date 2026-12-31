@@ -69,7 +69,8 @@ final class BrokerModel: ObservableObject {
             parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         }
         let options = NWProtocolWebSocket.Options()
-        options.autoReplyPing = true
+        // Handle incoming Ping in read(_:) so exactly one Pong echoes the payload.
+        options.autoReplyPing = false
         options.maximumMessageSize = RPC.maximum
         if let authority = endpoint.hostHeader {
             options.setAdditionalHeaders([(name: "Host", value: authority)])
@@ -139,7 +140,7 @@ final class BrokerModel: ObservableObject {
         guard let peer = BrokerIP(bytes: Array(bytes)) else { return fail(.peerMismatch) }
         do {
             try session.connected(key, via: resolution, peer: peer, port: remotePort.rawValue, now: now) { [weak self] text in
-                self?.send(text, key: key)
+                self?.send(.text, data: Data(text.utf8), key: key)
             }
             diagnostics.reset()
             connectUntil = .infinity
@@ -155,12 +156,41 @@ final class BrokerModel: ObservableObject {
         socket?.receiveMessage { [weak self] data, context, complete, error in
             Task { @MainActor [weak self] in
                 guard let self, let session = self.session, key == session.generation else { return }
-                if let error { return self.lost(key, cause: self.cause(error)) }
+                if let error {
+                    #if DEBUG
+                    self.trace("receive", error)
+                    #endif
+                    return self.lost(key, cause: self.cause(error))
+                }
                 guard complete,
                       let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
-                        as? NWProtocolWebSocket.Metadata else { return self.lost(key) }
-                if metadata.opcode == .pong { self.awaitingPong = false; return self.read(key) }
-                guard metadata.opcode == .text, let data, let text = String(data: data, encoding: .utf8) else {
+                        as? NWProtocolWebSocket.Metadata else {
+                    #if DEBUG
+                    print("[Broker] Incomplete message or missing WebSocket metadata")
+                    #endif
+                    return self.lost(key)
+                }
+                switch metadata.opcode {
+                case .ping:
+                    // The broker's Ping is independent of our outstanding Ping.
+                    // Never pass control bytes through UTF-8 or the JSON-RPC session.
+                    #if DEBUG
+                    print("[Broker] Received Ping, sending Pong")
+                    #endif
+                    self.send(.pong, data: data ?? Data(), key: key)
+                    return self.read(key)
+                case .pong:
+                    self.awaitingPong = false
+                    return self.read(key)
+                case .text:
+                    break
+                default:
+                    #if DEBUG
+                    print("[Broker] Closing on WebSocket opcode \(metadata.opcode)")
+                    #endif
+                    return self.lost(key)
+                }
+                guard let data, let text = String(data: data, encoding: .utf8) else {
                     return self.lost(key)
                 }
                 do {
@@ -174,15 +204,15 @@ final class BrokerModel: ObservableObject {
         }
     }
 
-    private func send(_ text: String?, key: UUID) {
+    private func send(_ opcode: NWProtocolWebSocket.Opcode, data: Data, key: UUID) {
         guard session?.generation == key, let socket else { return }
         guard queued < RPC.queueLimit else {
             Task { @MainActor in self.lost(key) }
             return
         }
         queued += 1
-        let metadata = NWProtocolWebSocket.Metadata(opcode: text == nil ? .ping : .text)
-        if text == nil {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: opcode)
+        if opcode == .ping {
             metadata.setPongHandler(.main) { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, self.session?.generation == key else { return }
@@ -191,7 +221,7 @@ final class BrokerModel: ObservableObject {
             }
         }
         let context = NWConnection.ContentContext(identifier: UUID().uuidString, metadata: [metadata])
-        socket.send(content: Data((text ?? "").utf8), contentContext: context, isComplete: true,
+        socket.send(content: data, contentContext: context, isComplete: true,
                     completion: .contentProcessed { [weak self] error in
             Task { @MainActor [weak self] in
                 guard let self, self.session?.generation == key else { return }
@@ -209,10 +239,15 @@ final class BrokerModel: ObservableObject {
         } else if now >= connectUntil {
             lost(session.generation, cause: .timeout)
         } else if connectUntil == .infinity && now >= pingAt {
-            if awaitingPong { return lost(session.generation, cause: .timeout) }
+            if awaitingPong {
+                #if DEBUG
+                print("[Broker] Timed out waiting for Pong")
+                #endif
+                return lost(session.generation, cause: .timeout)
+            }
             awaitingPong = true
             pingAt = now + 8
-            send(nil, key: session.generation)
+            send(.ping, data: Data(), key: session.generation)
         }
     }
 
