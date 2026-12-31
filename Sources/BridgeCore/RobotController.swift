@@ -95,6 +95,7 @@ class RobotController {
         case .finishing: return "Übertragung abgeschlossen · Abschlusssequenz"
         case .waitingForRestart: return "Warte auf automatischen Neustart …"
         case .requestingRestart: return "Neustart einmalig angefordert …"
+        case .settlingAfterRestart: return "Neustart erkannt. Bluetooth-Verbindung wird geprüft …"
         case .reconnectDelay:
             return session.transferComplete ? "Programm übertragen. Bluetooth wird erneut verbunden …" :
                 "Derselbe Roboter wird erneut verbunden …"
@@ -282,7 +283,20 @@ class RobotController {
         var next = session
         let effects = change(&next)
         session = next
-        if previous.link != next.link { reader = StreamReader() }
+        let startedSettling = previous.phase != .settlingAfterRestart && next.phase == .settlingAfterRestart
+        if previous.link != next.link || startedSettling { reader = StreamReader() }
+        #if DEBUG
+        if previous.phase != next.phase && next.transferComplete {
+            switch next.phase {
+            case .settlingAfterRestart: print("[mBot2] Boot detected, retaining BLE link")
+            case .reconnectDelay: print("[mBot2] Falling back to BLE reconnect")
+            case .enablingPrint: print("[mBot2] Enabling print forwarding")
+            case .unverified, .waitingForHeartbeat: print("[mBot2] Print forwarding acknowledged")
+            case .confirmed: print("[mBot2] Diagnostic heartbeat matched")
+            default: break
+            }
+        }
+        #endif
         if !previous.transferComplete && next.transferComplete { reader.discardPartialLine() }
         if previous.deadline != next.deadline {
             timeout?.cancel()
@@ -294,7 +308,7 @@ class RobotController {
                 }
             }
         }
-        if next.phase == .reconnectDelay && recovery == nil {
+        if (startedSettling || next.phase == .reconnectDelay) && recovery == nil {
             recovery = Task { [weak self] in
                 do { try await Task.sleep(nanoseconds: 29_000_000_000) } catch { return }
                 self?.update { $0.recoveryExpired() }

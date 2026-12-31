@@ -46,7 +46,7 @@ final class UploadSessionTests: XCTestCase {
         XCTAssertEqual(session.linkLost(newLink, reason: "stale"), [])
     }
 
-    func testEarlyRebootDoesNotSkipSingleResetAndReconnectionEnablesPrint() throws {
+    func testEarlyRebootDoesNotSkipSingleResetAndSameLinkEnablesPrint() throws {
         var session = UploadSession()
         let link = try begin(&session)
         _ = session.upload(source: source, sample: "A", token: "one")
@@ -60,15 +60,13 @@ final class UploadSessionTests: XCTestCase {
         XCTAssertEqual(reset, Wire.reset)
         XCTAssertEqual(session.written(link: link, id: id), [])
         XCTAssertEqual(session.phase, .requestingRestart)
-        XCTAssertEqual(session.line("PYB: fast reboot", complete: true, link: link), [.close])
-        let newLink = try reconnect(&session)
-        XCTAssertNotEqual(newLink, link)
-        XCTAssertEqual(session.phase, .enablingPrint)
-        _ = try ack(&session, link: newLink, body: scriptAck)
+        XCTAssertEqual(session.line("PYB: fast reboot", complete: true, link: link), [])
+        try probe(&session, link: link)
+        _ = try ack(&session, link: link, body: scriptAck)
         XCTAssertEqual(session.phase, .waitingForHeartbeat)
-        XCTAssertEqual(session.line("A one 1", complete: true, link: link), [])
+        XCTAssertEqual(session.line("A one 1", complete: true, link: UUID()), [])
         XCTAssertEqual(session.phase, .waitingForHeartbeat)
-        _ = session.line("A one 2", complete: true, link: newLink)
+        _ = session.line("A one 2", complete: true, link: link)
         XCTAssertEqual(session.phase, .confirmed)
     }
 
@@ -85,7 +83,57 @@ final class UploadSessionTests: XCTestCase {
         _ = session.written(link: link, id: finalID)
         XCTAssertTrue(session.transferComplete)
         try drive(&session, link: link, steps: 3)
-        XCTAssertEqual(session.phase, .reconnectDelay)
+        try probe(&session, link: link)
+    }
+
+    func testRebootBeforeResetWriteCallbackWaitsForOutstandingWrite() throws {
+        var session = UploadSession()
+        let link = try begin(&session)
+        _ = session.upload(source: "pass")
+        try finishTransfer(&session, link: link)
+        _ = session.timedOut(try XCTUnwrap(session.deadline?.id))
+        let reset = try XCTUnwrap(session.transactionID)
+        XCTAssertEqual(session.frame([8, 0], link: link, receivedFor: nil), [])
+        XCTAssertEqual(session.phase, .requestingRestart)
+        XCTAssertEqual(session.written(link: link, id: reset), [])
+        try probe(&session, link: link)
+        XCTAssertEqual(session.frame(scriptAck, link: link, receivedFor: reset), [])
+        _ = try ack(&session, link: link, body: scriptAck)
+        XCTAssertEqual(session.phase, .unverified)
+        XCTAssertTrue(session.canUpload)
+    }
+
+    func testFailedOrSilentPrintProbeOnlyReconnectsAndRestoresPrint() throws {
+        for silent in [true, false] {
+            var session = UploadSession()
+            let link = try begin(&session)
+            _ = session.upload(source: "pass")
+            try finishTransfer(&session, link: link)
+            XCTAssertEqual(session.frame([8, 0], link: link, receivedFor: nil), [])
+            try probe(&session, link: link)
+            let id = try XCTUnwrap(session.transactionID)
+            if silent {
+                _ = session.written(link: link, id: id)
+                XCTAssertEqual(session.timedOut(try XCTUnwrap(session.deadline?.id)), [.close])
+            } else {
+                XCTAssertEqual(session.writeFailed(link: link, id: id, reason: "write failed"), [.close])
+            }
+            let newLink = try reconnect(&session)
+            XCTAssertNotEqual(newLink, link)
+            _ = try ack(&session, link: newLink, body: scriptAck)
+            XCTAssertEqual(session.phase, .unverified)
+        }
+    }
+
+    private func probe(_ session: inout UploadSession, link: UUID) throws {
+        XCTAssertEqual(session.phase, .settlingAfterRestart)
+        XCTAssertEqual(session.link, link)
+        XCTAssertFalse(session.canUpload)
+        let timer = try XCTUnwrap(session.deadline)
+        XCTAssertEqual(timer.seconds, 2)
+        let effects = session.timedOut(timer.id)
+        XCTAssertEqual(effects, [.write(link: link, id: try XCTUnwrap(session.transactionID), bytes: Wire.forwardPrint)])
+        XCTAssertEqual(session.phase, .enablingPrint)
     }
 
     func testRebootDuringFinishAndReconnectRetriesNeverResendUpload() throws {
@@ -98,6 +146,8 @@ final class UploadSessionTests: XCTestCase {
         XCTAssertEqual(session.phase, .finishing)
         _ = session.frame([8, 0], link: initialLink, receivedFor: nil)
         try drive(&session, link: initialLink, steps: 3)
+        try probe(&session, link: initialLink)
+        XCTAssertEqual(session.linkLost(initialLink, reason: "dropped"), [.close])
         XCTAssertEqual(session.phase, .reconnectDelay)
         for attempt in 1...3 {
             let id = try openReconnect(&session)
@@ -132,6 +182,7 @@ final class UploadSessionTests: XCTestCase {
         _ = session.upload(source: source, sample: "B", token: "two")
         try finishTransfer(&session, link: second)
         _ = session.frame([8, 0], link: second, receivedFor: nil)
+        XCTAssertEqual(session.linkLost(second, reason: "restart"), [.close])
         let third = try reconnect(&session)
         _ = session.line("B two 1", complete: true, link: third)
         _ = try ack(&session, link: third, body: scriptAck)

@@ -126,6 +126,48 @@ final class DispatcherTests: XCTestCase {
     }
 
     @MainActor
+    func testDiagnosticsRestoreFreshHeartbeatsWithoutReplacingLink() async throws {
+        let client = Client()
+        try client.hello()
+        try await client.connect()
+        let robot = client.robot
+        let originalLink = try XCTUnwrap(robot.session.link)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        for sample in RobotController.Sample.allCases {
+            let path = root.appendingPathComponent("App/Samples/Example\(sample.rawValue).py")
+            let source = try String(contentsOf: path, encoding: .utf8)
+            robot.requestUpload(name: sample.title, source: source, origin: "Diagnose", sample: sample)
+            let prompt = try XCTUnwrap(robot.confirmation)
+            robot.answer(prompt.id, accept: true)
+            try await client.waitFor { robot.session.phase == .confirmed }
+            XCTAssertEqual(robot.session.link, originalLink)
+            XCTAssertEqual(robot.session.sample, sample.rawValue)
+            let token = try XCTUnwrap(prompt.token)
+            XCTAssertTrue(robot.entries.contains { $0.line.hasPrefix("\(sample.rawValue) \(token) ") })
+        }
+        client.bridge.close(client.channel)
+    }
+
+    @MainActor
+    func testActualDropDuringSettlingFallsBackToReconnect() async throws {
+        let client = Client(mode: .pairedComputer(maxMessageBytes: RPC.maximum))
+        try client.hello(paired: true)
+        try await client.connect()
+        let originalLink = try XCTUnwrap(client.robot.session.link)
+        try client.call("program.upload", client.program("fallback"))
+        try await client.waitFor { client.robot.session.phase == .settlingAfterRestart }
+        client.simulator.simulateLoss()
+        try await client.waitFor { client.robot.session.phase == .unverified }
+        XCTAssertNotEqual(client.robot.session.link, originalLink)
+        XCTAssertEqual(client.events("robot.disconnected").count, 1)
+        XCTAssertEqual(client.events("robot.reconnected").count, 1)
+        XCTAssertEqual(client.states.suffix(3), ["restarting", "reconnecting", "executionUnverified"])
+        XCTAssertEqual(client.states.filter { $0 == "preparing" }.count, 1)
+        client.bridge.close(client.channel)
+    }
+
+    @MainActor
     func testConfirmationRejectionCancellationAndResumeLedger() async throws {
         let client = Client()
         try client.hello()
@@ -175,6 +217,7 @@ final class DispatcherTests: XCTestCase {
         try client.hello()
         try await client.connect()
         let sub = try client.call("console.subscribe", ["robotId": client.target])
+        let originalLink = try XCTUnwrap(client.robot.session.link)
         let source = "# __BRIDGE_RUN__\r\nprint('💚')\n" + String(repeating: "e\u{301}", count: 50)
         let transitions = try XCTUnwrap(JSONSerialization.jsonObject(with: fixture("spec/upload-transitions")) as? [String: [String]])
         for (index, value) in [source, ""].enumerated() {
@@ -202,7 +245,11 @@ final class DispatcherTests: XCTestCase {
                 XCTAssertTrue(transitions[from]?.contains(to) == true, "\(from) -> \(to)")
             }
         }
-        XCTAssertEqual(client.events("robot.reconnected").count, 2)
+        XCTAssertEqual(client.robot.session.link, originalLink)
+        XCTAssertTrue(client.events("robot.disconnected").isEmpty)
+        XCTAssertTrue(client.events("robot.reconnecting").isEmpty)
+        XCTAssertTrue(client.events("robot.reconnected").isEmpty)
+        XCTAssertFalse(client.states.contains("reconnecting"))
         XCTAssertEqual(client.events("console.output").count, 2)
         XCTAssertTrue(try client.call("console.unsubscribe", sub).isEmpty)
         client.bridge.close(client.channel)

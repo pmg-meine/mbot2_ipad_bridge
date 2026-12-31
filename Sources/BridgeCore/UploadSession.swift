@@ -5,7 +5,7 @@ struct UploadSession {
     static let maxProgramBytes = 65_536
     enum Phase: Equatable {
         case idle, connecting, connected, preparing, sending, finishing
-        case waitingForRestart, requestingRestart, reconnectDelay
+        case waitingForRestart, requestingRestart, settlingAfterRestart, reconnectDelay
         case enablingPrint, waitingForHeartbeat, heartbeatTimedOut, monitoring, confirmed
         case unverified, cancelled, failed(String)
     }
@@ -110,10 +110,7 @@ struct UploadSession {
     mutating func connected(_ id: UUID) -> [Effect] {
         guard id == link, phase == .connecting else { return [] }
         ready = true
-        if startMonitor {
-            set(.enablingPrint)
-            return send(Step(label: "Print-Weiterleitung aktivieren", bytes: Wire.forwardPrint, reply: .script))
-        }
+        if startMonitor { return enablePrint() }
         set(.connected)
         return []
     }
@@ -162,6 +159,7 @@ struct UploadSession {
     mutating func written(link: UUID, id: UUID) -> [Effect] {
         guard link == self.link, id == transaction?.id else { return [] }
         transaction?.written = true
+        if phase == .requestingRestart, rebootSeen { return settleAfterRestart() }
         return advanceIfComplete()
     }
 
@@ -201,7 +199,7 @@ struct UploadSession {
 
     mutating func writeFailed(link: UUID, id: UUID, reason: String) -> [Effect] {
         guard link == self.link, id == transaction?.id else { return [] }
-        if phase == .finishing, rebootSeen { return scheduleReconnect() }
+        if rebootSeen, phase == .finishing || phase == .requestingRestart { return scheduleReconnect() }
         if reconnecting, reconnectAttempts < 3 { return scheduleReconnect() }
         return fail(reason)
     }
@@ -215,8 +213,10 @@ struct UploadSession {
         case .waitingForRestart:
             set(.requestingRestart)
             return send(Step(label: "Einmaligen Neustart auslösen", bytes: Wire.reset, reply: .none))
-        case .finishing where rebootSeen:
+        case .finishing where rebootSeen, .requestingRestart where rebootSeen:
             return scheduleReconnect()
+        case .settlingAfterRestart:
+            return enablePrint()
         case .connecting, .enablingPrint:
             if reconnecting, reconnectAttempts < 3 { return scheduleReconnect() }
             return fail("Zeitlimit erreicht.")
@@ -239,6 +239,20 @@ struct UploadSession {
         link = id
         set(.connecting, seconds: 12)
         return [.connect(id)]
+    }
+
+    // A boot indication alone does not establish a lost BLE link. Keep the
+    // existing settling interval and probe print forwarding on the same link.
+    private mutating func settleAfterRestart() -> [Effect] {
+        transaction = nil
+        reconnecting = true
+        set(.settlingAfterRestart, seconds: 2)
+        return []
+    }
+
+    private mutating func enablePrint() -> [Effect] {
+        set(.enablingPrint)
+        return send(Step(label: "Print-Weiterleitung aktivieren", bytes: Wire.forwardPrint, reply: .script))
     }
 
     private mutating func scheduleReconnect() -> [Effect] {
@@ -264,7 +278,9 @@ struct UploadSession {
             return []
         case .waitingForRestart, .requestingRestart:
             rebootSeen = true
-            return scheduleReconnect()
+            // The reboot notification can beat the last Core Bluetooth write callback.
+            if phase == .requestingRestart, transaction?.written != true { return [] }
+            return settleAfterRestart()
         default:
             return []
         }
@@ -283,7 +299,7 @@ struct UploadSession {
             if step.countsTowardTransfer { set(.sending) }
             return send(step)
         }
-        if rebootSeen { return scheduleReconnect() }
+        if rebootSeen { return settleAfterRestart() }
         set(.waitingForRestart, seconds: 4)
         return []
     }

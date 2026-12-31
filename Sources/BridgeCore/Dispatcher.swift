@@ -319,7 +319,12 @@ final class Dispatcher {
                 connectionState = "connected"
                 notify(event, pair)
             }
-            if session.phase == .unverified && ledger.active?.state == .reconnecting { advance(.executionUnverified) }
+            if session.phase == .unverified, let state = ledger.active?.state,
+               state == .restarting || state == .reconnecting {
+                advance(.executionUnverified)
+            }
+        case .settlingAfterRestart:
+            subscription?.resetPartial()
         case .sending, .finishing:
             guard let upload = ledger.active else { return }
             if upload.state == .preparing { advance(.transferring) }

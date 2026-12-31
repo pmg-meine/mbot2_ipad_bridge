@@ -73,6 +73,9 @@ final class BLETransport: NSObject, RobotTransport, CBCentralManagerDelegate, CB
     }
 
     private func open(_ connection: Connection, using central: CBCentralManager) {
+        #if DEBUG
+        print("[mBot2] Opening BLE connection")
+        #endif
         active = connection
         connection.peripheral.delegate = self
         central.connect(connection.peripheral)
@@ -85,6 +88,9 @@ final class BLETransport: NSObject, RobotTransport, CBCentralManagerDelegate, CB
         clearActive()
         if let central, central.state == .poweredOn {
             closing = peripheral
+            #if DEBUG
+            print("[mBot2] App requested BLE disconnect")
+            #endif
             central.cancelPeripheralConnection(peripheral)
         }
     }
@@ -151,6 +157,9 @@ final class BLETransport: NSObject, RobotTransport, CBCentralManagerDelegate, CB
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        #if DEBUG
+        print(closing === peripheral ? "[mBot2] App disconnect completed" : "[mBot2] BLE disconnected without app request")
+        #endif
         ended(peripheral, central: central, reason: error?.localizedDescription ?? "Roboter wurde getrennt.")
     }
 
