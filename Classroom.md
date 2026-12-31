@@ -8,7 +8,7 @@ Speichere dein bisheriges Programm vor dem Hochladen. Die Übertragung kann es e
 2. Öffne bei Blockly den erzeugten Code im MicroPython-Editor. Prüfe den Text, bevor du ihn überträgst.
 3. Schalte den Batterieschalter am mBot2 ein. Erlaube Bluetooth auf dem iPad. Öffne **Roboter verbinden** und wähle **Suchen**. Vergleiche Name und Kennung und tippe auf deinen Roboter. Die Konsole zeigt ab der Verbindung neue Ausgaben.
 4. Öffne im MicroPython-Editor **Datei → An Roboter senden**. Kontrolliere im iPad-Dialog den Roboter, die Herkunft, den Namen, die Größe und bei Bedarf den Quelltext. Wähle **Ablehnen** oder **Programm ersetzen**. Ohne Antwort endet die Anfrage nach einer Minute.
-5. Beobachte den Fortschritt im Roboterfenster. Nach dem Neustart kann der Roboter bereits laufen, bevor die Konsole verbunden ist. **Ausführung unbestätigt** bedeutet, dass die Datei übertragen wurde und kein eindeutiger Startnachweis vorliegt. Prüfe den Roboter, bevor du erneut hochlädst.
+5. Beobachte den Fortschritt im Roboterfenster. Nach dem Neustart kann der Roboter bereits laufen, bevor die Konsole verbunden ist. Nach einem Neustart verbindet sich die App erneut mit dem Roboter. **Programm übertragen** bestätigt den Empfang der Datei. Prüfe direkt am Roboter, ob dein Programm läuft.
 
 Sichere deine Arbeit vor einem Versionswechsel, einem Wechsel der Betriebsart oder dem Neuladen. Die eingebettete Webseite verwendet einen temporären Speicher.
 
@@ -21,7 +21,7 @@ Du brauchst eine Webanwendung mit Kopplungsfunktion und einen eingerichteten Bro
 3. Vergleiche die vollständige Adresse einschließlich `ws://` oder `wss://` und der Portnummer mit der Anzeige am Computer. Der Broker kann Quelltext und Ausgabe lesen. Erlaube bei Bedarf den Zugriff auf das lokale Netzwerk.
    - Bei **Unverschlüsselt** (`ws://`) brauchst du kein Zertifikat. Andere können Schlüssel, Programme, Ausgaben und Roboterbefehle mitlesen oder verändern. Tippe nur in einem vertrauenswürdigen Netz auf **Netz vertrauen und verbinden**. Die Warnung bleibt während der Sitzung sichtbar.
    - In gemeinsam genutzten oder unbekannten Netzen verwende **Verschlüsselt mit TLS** (`wss://`). Bei einem Zertifikatsfehler bitte die Lehrkraft um Hilfe. Ändere die Adresse nicht eigenständig.
-4. Lass die App im Vordergrund. Wähle bei Bedarf **Bildschirm während der Sitzung eingeschaltet lassen**. Suche und wähle den Roboter am Computer. Bestätige jeden Upload direkt am iPad.
+4. Lass die App im Vordergrund. Wähle bei Bedarf **Bildschirm während der Sitzung eingeschaltet lassen**. Wähle am Computer schon während der Suche **Verbinden** beim richtigen Roboter. Prüfe vor dem Hochladen die Kennung und das Programm. **Programm übertragen** ersetzt das bisherige Programm ohne weitere Rückfrage am iPad. Der Roboter kann sofort starten.
 5. Wähle zum Schluss **Broker-Sitzung beenden**. Beim Wechsel der Betriebsart oder im Hintergrund trennt die App die Verbindung. Die normale Bildschirmsperre wird wieder aktiviert.
 
 ## Abbrechen und Trennen

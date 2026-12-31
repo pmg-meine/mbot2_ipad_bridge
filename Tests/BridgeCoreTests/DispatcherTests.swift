@@ -11,11 +11,11 @@ private final class Client {
     var channel: UUID!
     var target = ""
 
-    init() {
+    init(mode: Dispatcher.Channel = .embedded) {
         let simulator = self.simulator
         robot = RobotController(physical: { simulator })
         bridge = Dispatcher(robot: robot)
-        channel = bridge.open(origin: "Test") { [weak self] in self?.collect($0) }
+        channel = bridge.open(origin: "Test", channel: mode) { [weak self] in self?.collect($0) }
     }
 
     func collect(_ text: String) {
@@ -33,10 +33,11 @@ private final class Client {
         return try XCTUnwrap(message["error"] as? Object)
     }
 
-    func hello() throws {
+    func hello(paired: Bool = false) throws {
         let local = try scenario("local")
         let request = try XCTUnwrap(local[0]["message"] as? Object)
-        let params = try XCTUnwrap(request["params"] as? Object)
+        var params = try XCTUnwrap(request["params"] as? Object)
+        if paired { params["versions"] = [RPC.version] }
         let response = try call("bridge.hello", params)
         XCTAssertEqual(response["version"] as? String, RPC.version)
         let expected = try XCTUnwrap(local[3]["message"] as? Object)
@@ -95,6 +96,33 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(client.messages.count, count)
         XCTAssertFalse(client.robot.scanning)
         XCTAssertNil(client.bridge.open(origin: "Other", send: { _ in }))
+    }
+
+    @MainActor
+    func testPairedUploadsStartWithoutPromptAndKeepLedgerChecks() async throws {
+        let client = Client(mode: .pairedComputer(maxMessageBytes: RPC.maximum))
+        try client.hello(paired: true)
+        try await client.connect()
+        var wrong = client.program("wrong")
+        wrong["robotId"] = "other"
+        XCTAssertEqual(try client.call("program.upload", wrong)["code"] as? Int, -32007)
+        XCTAssertTrue(client.states.isEmpty)
+        let first = client.program("first", "print(42)")
+        XCTAssertEqual(try client.call("program.upload", first)["state"] as? String, "awaitingConfirmation")
+        XCTAssertNil(client.robot.confirmation)
+        XCTAssertEqual(client.states, ["preparing"])
+        XCTAssertEqual(try client.call("program.upload", first)["state"] as? String, "preparing")
+        XCTAssertEqual(try client.call("program.upload", client.program("second"))["code"] as? Int, -32008)
+        try await client.waitFor { client.robot.session.phase == .unverified }
+        XCTAssertEqual(client.simulator.lastFile, Wire.pad(Array("print(42)".utf8)))
+        XCTAssertEqual(try client.call("program.upload", first)["state"] as? String, "executionUnverified")
+        XCTAssertEqual(client.states.filter { $0 == "preparing" }.count, 1)
+        try client.call("program.upload", client.program("second"))
+        XCTAssertNil(client.robot.confirmation)
+        XCTAssertEqual(client.states.last, "preparing")
+        try client.call("program.upload.cancel", ["uploadId": "second"])
+        XCTAssertEqual(client.states.last, "cancelled")
+        client.bridge.close(client.channel)
     }
 
     @MainActor

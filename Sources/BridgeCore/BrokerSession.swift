@@ -155,7 +155,10 @@ final class BrokerSession {
     private func presence(_ online: Bool, _ now: TimeInterval) throws {
         if online {
             if phase == .online { return }
-            guard let sender, let id = dispatcher.open(origin: endpoint.address, remoteLimit: maximum, resuming: channel, send: sender)
+            guard let sender, let id = dispatcher.open(
+                origin: endpoint.address, channel: .pairedComputer(maxMessageBytes: maximum),
+                resuming: channel, send: sender
+            )
             else { throw RPCError(-32018) }
             channel = id
             phase = .online

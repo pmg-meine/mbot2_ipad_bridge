@@ -39,7 +39,8 @@ struct PairingView: View {
                 if pairing.endpoint.transport == .ws {
                     Text("Nur in einem vertrauenswürdigen Netz verbinden. Andere können Schlüssel, Programme, Ausgaben und Roboterbefehle mitlesen oder verändern.")
                 }
-                Text("Die Freigabe gilt auch für die Wiederverbindung mit dieser Adresse während der Sitzung.")
+                Text("Der gekoppelte Computer kann während dieser Sitzung ohne weitere Rückfrage Programme ersetzen und den Roboter starten. Das gilt auch nach einer Wiederverbindung.")
+                    .fontWeight(.semibold)
                 Text("Vergleiche die Adresse mit dem Computer. Der Broker kann Programme und Konsolentext lesen. Der Code war bei der Ausgabe \(pairing.validity) Sekunden gültig.")
                 HStack {
                     Button(pairing.endpoint.transport == .ws ? "Netz vertrauen und verbinden" : "Verbinden") {

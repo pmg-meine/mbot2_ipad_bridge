@@ -7,7 +7,11 @@ final class Dispatcher {
     private unowned let robot: RobotController
     private var send: ((String) -> Void)?
     private var origin = ""
-    private var remoteLimit: Int?
+    enum Channel {
+        case embedded
+        case pairedComputer(maxMessageBytes: Int)
+    }
+    private var channel: Channel = .embedded
     private(set) var owner: UUID?
     private(set) var client: String?
     private(set) var limit = RPC.bootstrap
@@ -28,11 +32,11 @@ final class Dispatcher {
         robot.onEvent = { [weak self] in self?.handle($0) }
     }
 
-    func open(origin: String, remoteLimit: Int? = nil, resuming: UUID? = nil,
+    func open(origin: String, channel: Channel = .embedded, resuming: UUID? = nil,
               send: @escaping (String) -> Void) -> UUID? {
         guard owner == resuming, self.send == nil else { return nil }
         self.origin = origin
-        self.remoteLimit = remoteLimit
+        self.channel = channel
         self.send = send
         let key = UUID()
         owner = key
@@ -136,6 +140,11 @@ final class Dispatcher {
         switch method {
         case "bridge.hello":
             guard client == nil else { throw RPCError(-32018) }
+            let remoteLimit: Int?
+            switch channel {
+            case .embedded: remoteLimit = nil
+            case .pairedComputer(let maximum): remoteLimit = maximum
+            }
             let hello = try Hello(p, remote: remoteLimit != nil)
             limit = min(hello.limit, remoteLimit ?? RPC.maximum)
             client = hello.name
@@ -217,7 +226,15 @@ final class Dispatcher {
             try ledger.reserve(upload)
             lastProgress = -1
             reply(upload.snapshot)
-            robot.requestUpload(name: upload.name, source: upload.source, origin: origin, uploadID: upload.id)
+            guard ledger.current == upload.id else { return }
+            if case .pairedComputer = channel {
+                // Keep the 0.2.0 response and event order. Pairing authorizes the transfer.
+                advance(.preparing)
+                guard ledger.current == upload.id else { return }
+                robot.startUpload(source: upload.source)
+            } else {
+                robot.requestUpload(name: upload.name, source: upload.source, origin: origin, uploadID: upload.id)
+            }
         case "program.upload.getStatus", "program.upload.cancel":
             try p.exact("uploadId")
             guard var upload = try ledger[p.identifier("uploadId")] else { throw RPCError(-32019) }

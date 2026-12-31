@@ -95,7 +95,9 @@ class RobotController {
         case .finishing: return "Übertragung abgeschlossen · Abschlusssequenz"
         case .waitingForRestart: return "Warte auf automatischen Neustart …"
         case .requestingRestart: return "Neustart einmalig angefordert …"
-        case .reconnectDelay: return "Derselbe Roboter wird erneut verbunden …"
+        case .reconnectDelay:
+            return session.transferComplete ? "Programm übertragen. Bluetooth wird erneut verbunden …" :
+                "Derselbe Roboter wird erneut verbunden …"
         case .enablingPrint: return "Print-Weiterleitung wird aktiviert …"
         case .waitingForHeartbeat: return "Warte auf Heartbeat von Beispiel \(session.sample ?? "") …"
         case .heartbeatTimedOut: return "Zeitlimit für den ersten Heartbeat. Die Konsole bleibt verbunden."
@@ -103,7 +105,7 @@ class RobotController {
         case .confirmed: return "Ausführung von Beispiel \(session.sample ?? "") bestätigt"
         case .unverified:
             let restart = session.restartObserved ? "Neustart erkannt." : "Verbindung wiederhergestellt."
-            return "Übertragen. " + restart + " Ausführung unbestätigt."
+            return "Programm übertragen. " + restart + " Prüfe am Roboter, ob es läuft."
         case .cancelled: return "Upload abgebrochen. Für einen neuen Versuch erneut verbinden."
         case let .failed(reason):
             return session.transferComplete ? "Übertragen. Ausführung unbestätigt. " + reason : reason
@@ -193,12 +195,16 @@ class RobotController {
         invalidatePrompt()
         onEvent?(.confirmation(request, accept))
         guard accept else { return }
+        startUpload(source: request.source, sample: request.sample, token: request.token)
+    }
+
+    func startUpload(source: String, sample: Sample? = nil, token: String? = nil) {
         notice = nil
         reader.discardPartialLine()
-        if let sample = request.sample, let token = request.token {
-            update { $0.upload(source: request.source, sample: sample.rawValue, token: token) }
+        if let sample, let token {
+            update { $0.upload(source: source, sample: sample.rawValue, token: token) }
         } else {
-            update { $0.upload(source: request.source) }
+            update { $0.upload(source: source) }
         }
     }
 
