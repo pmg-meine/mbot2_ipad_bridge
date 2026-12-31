@@ -155,7 +155,12 @@ struct ToolboxView: UIViewRepresentable {
                   !nonce.isEmpty, data["nonce"] as? String == nonce else { return }
             guard let text = data["text"] as? String, text.utf8.count <= RPC.maximum else { return }
             if channel == nil {
-                channel = dispatcher.open(origin: page.id) { [weak self] text in self?.enqueue(text) }
+                // Identify the loaded preview in the native upload confirmation.
+                guard let url = view.url, var source = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+                source.query = nil
+                source.fragment = nil
+                guard let address = source.string else { return }
+                channel = dispatcher.open(origin: address) { [weak self] text in self?.enqueue(text) }
             }
             if let channel { dispatcher.receive(text, from: channel) }
         }

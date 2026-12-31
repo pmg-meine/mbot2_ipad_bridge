@@ -33,7 +33,7 @@ Du brauchst eine Webanwendung mit Kopplungsfunktion und einen eingerichteten Bro
 
 | Beobachtung | Nächster Schritt |
 | --- | --- |
-| Toolbox lädt nicht oder der Simulator fehlt | WLAN und freigegebene Version prüfen. Die Lehrkraft kann eine passende Bereitstellung konfigurieren. Die Diagnose funktioniert auch offline. |
+| Toolbox lädt nicht oder der Simulator fehlt | WLAN prüfen. Für eine Vorschau tippe in der Fußzeile innerhalb von drei Sekunden fünfmal auf **PMG Digital Toolbox** und wähle unter **Version** die passende Vorschau. Die Diagnose funktioniert auch offline. |
 | „An Roboter senden“ fehlt | MicroPython öffnen, dann „Datei“. Die Toolbox muss den geprüften Export von main.py anbieten. |
 | Kein Roboter sichtbar | Batterie einschalten. Bluetooth und die Berechtigung unter Einstellungen → Datenschutz & Sicherheit prüfen. Andere Bluetooth-Programme wie mBlock schließen. In „Diagnose“ die Simulation ausschalten. |
 | Kamera gesperrt | Kamerazugriff in den Einstellungen erlauben oder die vier Angaben manuell eingeben. |

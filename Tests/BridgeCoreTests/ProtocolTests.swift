@@ -57,6 +57,30 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try Pairing(RPC.encode(object)))
     }
 
+    func testPMGPagesAllowsAllPathsButOnlyTheSimulatorCanUseTheBridge() throws {
+        let host = "pmg-meine.github.io"
+        let site = try XCTUnwrap(Deployment("PMG", "https://pmg-meine.github.io/pmg_digital_toolbox/"))
+        for address in [
+            "https://pmg-meine.github.io/",
+            "https://pmg-meine.github.io/pmg_digital_toolbox/previews/pr-84/",
+            "https://pmg-meine.github.io:443/another-project/build/index.html?version=42"
+        ] {
+            XCTAssertTrue(site.contains(URL(string: address)), address)
+            let simulator = URL(string: address + "#" + Deployment.route)
+            XCTAssertTrue(site.permits(simulator, scheme: "https", host: host, port: 0), address)
+            XCTAssertTrue(site.permits(simulator, scheme: "https", host: host, port: 443), address)
+            XCTAssertFalse(site.permits(URL(string: address + "#/"), scheme: "https", host: host, port: 443))
+            XCTAssertFalse(site.permits(simulator, scheme: "https", host: "other.github.io", port: 443))
+        }
+        for address in [
+            "http://pmg-meine.github.io/", "https://pmg-meine.github.io:8443/",
+            "https://pmg-meine.github.io.example.org/", "https://sub.pmg-meine.github.io/",
+            "https://pmg-meine.github.io@other.github.io/", "https://user@pmg-meine.github.io/"
+        ] {
+            XCTAssertFalse(site.contains(URL(string: address)), address)
+        }
+    }
+
     func testTrustIncludesDeploymentAndOrigin() throws {
         let site = try XCTUnwrap(Deployment("Test", "https://school.test/toolbox/"))
         XCTAssertTrue(site.permits(site.start, scheme: "https", host: "school.test", port: 0))

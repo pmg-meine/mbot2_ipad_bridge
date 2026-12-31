@@ -15,10 +15,17 @@ struct Deployment: Identifiable {
         base = url
     }
 
-    // Match the exact deployment directory. Preview builds share an origin
-    // with production, so a host or path-prefix check is insufficient.
+    // The Toolbox switches between deployments on this one HTTPS origin.
+    // Other configured hosts still grant access to one exact directory.
+    private static func isPMGOrigin(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "pmg-meine.github.io" &&
+            (url.port ?? 443) == 443 && url.user == nil && url.password == nil
+    }
+
     func contains(_ url: URL?) -> Bool {
-        guard let url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        guard let url else { return false }
+        if Self.isPMGOrigin(base) { return Self.isPMGOrigin(url) }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         components.fragment = nil
         return components.url == base
     }

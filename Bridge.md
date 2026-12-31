@@ -7,12 +7,12 @@ Build with the shared scheme following [README](README.md). Edit these string ke
 | Key | Example | Trust |
 | --- | --- | --- |
 | `ToolboxProduction` | `https://pmg-meine.github.io/pmg_digital_toolbox/` | Default |
-| `ToolboxTrustedPreview` | `https://pmg-meine.github.io/pmg_digital_toolbox/previews/pr-84/` | Opt in after reviewing the deployment |
+| `ToolboxTrustedPreview` | `https://pmg-meine.github.io/pmg_digital_toolbox/previews/pr-84/` | Optional shortcut in the native picker |
 | `ToolboxDevelopment` | `https://dev.school.example:5173/` | Debug builds only, with a certificate trusted on the iPad |
 
-The production entry assumes that the simulator has been deployed. To run a reviewed preview before release, set the preview key and select it in the iPad picker. A preview URL can change with every push. Review its maintainers and updates, then remove the key after testing. Avoid hosting untrusted content on the same origin. The native picker and the Toolbox version selector can navigate between approved deployments. On stable builds the Toolbox exposes its selector after five taps on its footer title.
+To open a preview before the simulator reaches production, tap **PMG Digital Toolbox** in the footer five times within three seconds and choose the preview in **Version**. This also works on the missing-tool page. The version selector keeps the simulator route. No per-PR configuration or rebuild is required.
 
-`Deployment` describes each source and the exact allowed directory. `ToolboxView` loads the existing application at `#/werkzeuge/mbot2-simulator`. A future bundled source needs its own loader and trust policy. File URLs and offline assets are currently unsupported.
+The default deployment allows navigation to every path on the exact HTTPS origin `https://pmg-meine.github.io` (port 443). This includes other projects on that origin. Any of them can use the bridge at `#/werkzeuge/mbot2-simulator`, so review who can publish there. The native upload confirmation shows the requesting document’s address without query or fragment. Other configured origins remain restricted to their exact deployment directory. File URLs and offline assets are unsupported.
 
 Bluetooth access is requested when a hardware channel opens or a diagnostic scan starts. Camera permission is requested for scanning. iPadOS may request local network access for the broker or a development server. All three usage strings are in the plist. No Bonjour discovery or background BLE service is needed.
 
@@ -29,7 +29,7 @@ The pinned [0.1.0 bundle](Vendor/mbot2_protocol/README.md) comes from [pmg-meine
 
 The reference is [Toolbox PR 84 at 15f809f](https://github.com/pmg-meine/pmg_digital_toolbox/tree/15f809f4a8c05b8c07c19550fa6574ceacf94656/src/tools/mbot2). It includes the editors, simulator and Python export. The bundled `Toolbox.js` adds a small robot panel and a send button beside the existing `main.py herunterladen` action. It captures the Blob only during that explicit synchronous export, then restores the original DOM methods. Changes to the button text, selector or export implementation require retesting. No code is read from the visible CodeMirror viewport. Blockly users open their generated program in the existing Python editor.
 
-The adapter negotiates on installation. From the trusted page, `await window.mbot2.request('robot.getStatus')` sends a request. Listen for `mbot2` events and read `event.detail.method` and `event.detail.params`. The client uses `window.webkit.messageHandlers.mbot2.postMessage({nonce, text})`. Native delivery uses structured arguments to `callAsyncJavaScript`. The web view, main frame, security origin, exact deployment, route and document nonce must all match. On navigation, renderer termination or teardown the owner and pending consent are released. Never pass an upload through a URL or evaluate its source.
+The adapter negotiates on installation. From the trusted page, `await window.mbot2.request('robot.getStatus')` sends a request. Listen for `mbot2` events and read `event.detail.method` and `event.detail.params`. The client uses `window.webkit.messageHandlers.mbot2.postMessage({nonce, text})`. Native delivery uses structured arguments to `callAsyncJavaScript`. The web view, main frame, security origin, deployment policy, route and document nonce must all match. On navigation, renderer termination or teardown the owner and pending consent are released. Never pass an upload through a URL or evaluate its source.
 
 ### Remote adapter
 
@@ -52,7 +52,7 @@ Run `swift test` and the Xcode commands in [README](README.md). For an optional 
 Repeat the [A/B hardware pass](README.md#real-hardware-checklist), then record iPadOS, Xcode, firmware, deployment revision, broker revision and results for each item below. Keep credentials, source and console contents out of logs.
 
 - [ ] Verify portrait and landscape, permission denial and recovery, camera-less manual entry, screen sleep restoration and background release.
-- [ ] Test approved production, preview and development sources. Deny a sibling preview, another port, a subframe and a redirected origin. Reload, change versions and terminate the renderer during confirmation. Check that obsolete controls cannot act.
+- [ ] Switch from production to a PMG preview and back. Verify the preview path in the upload confirmation. Deny a sibling path on a separate development host, another port, a subframe and a redirect to an unconfigured origin. Reload, change versions and terminate the renderer during confirmation. Check that obsolete controls cannot act.
 - [ ] Exercise Blockly → MicroPython and hand-written source. Compare the preview, robot behavior and byte counts with Unicode, the literal placeholder, empty source, a single print, silent termination, an event handler and a long-running loop.
 - [ ] In each mode scan two robots, select one, subscribe without upload, reject and expire consent, and verify no file writes. Accept once, interrupt during transfer, reconnect and explicitly start a new upload. Check late cancellation, repeated IDs and concurrent upload rejection.
 - [ ] Pair by QR and by manual entry. Reject expired, replayed and malformed credentials, forbidden destinations and invalid certificates. Confirm session isolation with two computers.
